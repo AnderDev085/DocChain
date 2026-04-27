@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DocChain MVP - Painel Web3</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; padding: 20px; background-color: #f0f2f5; color: #333; }
+        .container { max-width: 800px; margin: auto; background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); }
+        .card { border: 1px solid #ddd; padding: 15px; border-radius: 8px; margin-bottom: 20px; background: #fafafa; }
+        button { background-color: #007bff; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        button:hover { background-color: #0056b3; }
+        input { padding: 10px; border: 1px solid #ccc; border-radius: 4px; margin: 5px 0; width: 100%; box-sizing: border-box; }
+        .status { font-weight: bold; color: #28a745; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📄 DocChain - Gestão de Escrow</h1>
+    <p>Status da Carteira: <span id="walletStatus" class="status">Não Conectada</span></p>
+    <button id="connectBtn">Conectar MetaMask</button>
+
+    <hr>
+
+    <div class="card">
+        <h3>1. Criar Contrato de Serviço (Escrow)</h3>
+        <p><small>Isso trava os tokens DOC no cofre até a entrega.</small></p>
+        <input type="number" id="jobId" placeholder="ID do Trabalho (ex: 1)">
+        <input type="text" id="freelancer" placeholder="Endereço do Freelancer (0x...)">
+        <input type="number" id="amount" placeholder="Valor em DOC">
+        <button onclick="deposit()">Travar Pagamento</button>
+    </div>
+
+    <div class="card">
+        <h3>2. Gerar Comprovante (Mint NFT)</h3>
+        <input type="text" id="tokenURI" placeholder="Link do Contrato (IPFS/URL)">
+        <button onclick="mintNFT()" style="background-color: #6f42c1;">Registrar NFT</button>
+    </div>
+</div>
+<div class="card mt-4 p-4 shadow-sm">
+    <h4>3. Liberar Pagamento (Aprovar Serviço)</h4>
+    <p class="text-muted">Isso destrava os fundos do cofre e envia o pagamento final para o Freelancer.</p>
+    
+    <div class="mb-3">
+        <input type="number" id="releaseId" class="form-control" placeholder="ID do Trabalho (ex: 562)">
+    </div>
+    
+    <button onclick="liberarPagamento()" class="btn btn-success">Destravar Pagamento</button>
+</div>
+
+<script>
+    let provider, signer, docTokenContract, docEscrowContract, docNFTContract;
+
+    
+    const DOC_TOKEN_ADDR = "0x92F2D28790689465A2E857D334Fea7cbC1BEf241";
+    const DOC_ESCROW_ADDR = "0x919B05Aa6EfAa4872838112C0e89bBe7A99901F8";
+    const DOC_NFT_ADDR = "0xcFD5D759aFEe651934DA11CFdC770479132c96A1";
+
+    const TOKEN_ABI = [ 
+        "function approve(address spender, uint256 amount) public returns (bool)" 
+    ];
+    const ESCROW_ABI = [ 
+        "function depositFunds(uint256 _jobId, address _freelancer, uint256 _amount) external",
+        "function releaseFunds(uint256 _jobId) external"
+    ];
+    const NFT_ABI = [ 
+        "function mintContractNFT(address to, string memory _tokenURI) public" 
+    ];
+
+    async function init() {
+        if (window.ethereum) {
+            provider = new ethers.providers.Web3Provider(window.ethereum);
+            await provider.send("eth_requestAccounts", []);
+            signer = provider.getSigner();
+            const address = await signer.getAddress();
+            document.getElementById('walletStatus').innerText = "Conectado";
+
+            // Instanciar Contratos
+            docTokenContract = new ethers.Contract(DOC_TOKEN_ADDR, TOKEN_ABI, signer);
+            docEscrowContract = new ethers.Contract(DOC_ESCROW_ADDR, ESCROW_ABI, signer);
+            docNFTContract = new ethers.Contract(DOC_NFT_ADDR, NFT_ABI, signer);
+        } else {
+            alert("Por favor, instale a MetaMask!");
+        }
+    }
+
+    document.getElementById('connectBtn').onclick = init;
+
+    async function deposit() {
+        const id = document.getElementById('jobId').value;
+        const free = document.getElementById('freelancer').value;
+        const val = ethers.utils.parseUnits(document.getElementById('amount').value, 18);
+
+        try {
+            console.log("Aprovando tokens...");
+            const txApprove = await docTokenContract.approve(DOC_ESCROW_ADDR, val);
+            await txApprove.wait();
+            
+            console.log("Depositando no Escrow...");
+            const txDep = await docEscrowContract.depositFunds(id, free, val);
+            await txDep.wait();
+            
+            alert("Sucesso! Pagamento travado no Escrow.");
+        } catch (err) {
+            console.error(err);
+            alert("Erro na transação. Verifique o console.");
+        }
+    }
+
+    async function mintNFT() {
+        const uri = document.getElementById('tokenURI').value;
+        try {
+            const tx = await docNFTContract.mintContractNFT(await signer.getAddress(), uri);
+            await tx.wait();
+            alert("NFT de serviço gerado com sucesso!");
+        } catch (err) {
+            alert("Erro ao mintar NFT.");
+        }
+    }
+    async function liberarPagamento() {
+        try {
+            const jobId = document.getElementById("releaseId").value;
+            if (!jobId) return alert("Por favor, preencha o ID do trabalho.");
+
+            const tx = await docEscrowContract.releaseFunds(jobId); 
+            
+            alert("Aguarde a confirmação da MetaMask e da rede...");
+            await tx.wait(); // Espera a blockchain validar
+            
+            alert("Sucesso! O pagamento foi destravado e enviado ao Freelancer.");
+        } catch (error) {
+            console.error(error);
+            alert("Erro na transação. Verifique se você é o Cliente deste contrato e se o ID está correto.");
+        }
+    }
+</script>
+</body>
+</html>
